@@ -69,7 +69,7 @@ fn main() {
 
 This library is still under heavy development and breaking changes to the API are almost a certainty!
 
-## Licensec
+## License
 
 This project is licensed under the [MIT license].
 
