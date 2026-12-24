@@ -22,6 +22,7 @@ use crate::position::{Move, NotationError};
 ///
 /// assert_eq!(from_notation.moves(), from_moves.moves());
 /// ```
+#[derive(Clone, Debug, PartialEq)]
 pub struct Turn {
     moves: Vec<Move>,
 }

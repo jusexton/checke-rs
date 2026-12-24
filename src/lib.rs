@@ -1,9 +1,10 @@
 //! # checke-rs
 //!
 //! A checkers engine for American checkers (English draughts). It keeps track of the board,
-//! validates every turn against the rules and decides when a game is won or drawn.
+//! validates every turn against the rules and decides when a game is won or drawn. It also
+//! includes a computer opponent.
 //!
-//! The engine does not choose moves or draw a user interface. Those are left to your application.
+//! The engine does not draw a user interface. That is left to your application.
 //!
 //! # Quick start
 //!
@@ -69,6 +70,7 @@
 //! | [`board`] | Playing games: [`board::Board`], [`board::BoardBuilder`] and game status |
 //! | [`turn`] | Describing what a player does in a turn |
 //! | [`position`] | Squares, moves, move validation and move listing |
+//! | [`ai`] | Playing against the computer: [`ai::Ai`] |
 //! | [`bitboard`] | The compact sets of squares returned by board queries |
 
 #![warn(missing_docs)]
@@ -76,6 +78,7 @@
 #[macro_use]
 extern crate num_derive;
 
+pub mod ai;
 pub mod bitboard;
 pub mod board;
 pub mod position;

@@ -671,9 +671,16 @@ impl<'a> MoveValidator<'a> {
 
     /// Returns true if the current player's piece on the given square is able to capture.
     pub(crate) fn can_capture(&self, cell: MonoBitBoard) -> bool {
+        self.moves_from(cell).iter().any(|m| m.capture().is_some())
+    }
+
+    /// Returns the moves of the current player's piece on the given square, without requiring
+    /// that a capture be taken if there is one.
+    pub(crate) fn moves_from(&self, cell: MonoBitBoard) -> Vec<Move> {
         MoveGenerator::new(self.board_state, self.board_state.current_player)
             .by_cell(cell)
-            .any(|m| m.capture().is_some() && self.valid_destination(&m).is_ok())
+            .filter(|m| self.valid_destination(m).is_ok())
+            .collect()
     }
 
     fn capture_available(&self) -> bool {

@@ -36,6 +36,26 @@ fn main() {
 }
 ```
 
+## Computer Opponent
+
+`Ai` chooses turns using minimax with alpha-beta pruning. Its difficulty is the number of turns it
+looks ahead, counting the turns of both players.
+
+```rust
+use checke_rs::ai::Ai;
+use checke_rs::board::Board;
+
+fn main() {
+    let ai = Ai::new(6);
+    let mut board = Board::default();
+
+    // `None` means the game is over.
+    if let Some(turn) = ai.best_turn(&board) {
+        board.push_turn(turn).unwrap();
+    }
+}
+```
+
 ## Documentation
 
 Run `cargo doc --open` for the full API guide, including square numbering, how turns are written

@@ -536,7 +536,20 @@ impl Board {
         }
     }
 
-    fn draw_reason(&self) -> Option<DrawReason> {
+    // A private copy of the game that a search can play ahead on.
+    pub(crate) fn fork(&self) -> Board {
+        Board {
+            history: self.history.clone(),
+            draw_rules: self.draw_rules,
+        }
+    }
+
+    // Adds a state without validating it. The caller must have derived it from a legal turn.
+    pub(crate) fn push_state(&mut self, state: BoardState) {
+        self.history.push_back(state);
+    }
+
+    pub(crate) fn draw_reason(&self) -> Option<DrawReason> {
         if let Some(limit) = self.draw_rules.repetition_limit {
             let current_state = self.current_state();
             let occurrences = self
@@ -676,7 +689,7 @@ impl Board {
 
     // Method used to mutate a board state value with move details.
     // Returns true if the move crowned the piece.
-    fn apply_move(board_state: &mut BoardState, m: &Move) -> bool {
+    pub(crate) fn apply_move(board_state: &mut BoardState, m: &Move) -> bool {
         let move_mask = m.mask();
         let was_king = board_state.is_king(m.source());
 
