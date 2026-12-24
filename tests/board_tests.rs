@@ -1,7 +1,7 @@
 use checke_rs::bitboard::{BitBoard, MonoBitBoard};
 use checke_rs::board::{
-    Board, BoardBuilder, BoardCreationError, BoardState, BoardStatus, DrawReason, DrawRules, Piece,
-    Player, INITIAL_KINGS, INITIAL_RED_PIECES,
+    Board, BoardBuilder, BoardCreationError, BoardState, BoardStatus, DrawReason, DrawRules,
+    INITIAL_KINGS, INITIAL_RED_PIECES, Piece, Player,
 };
 use checke_rs::position::{Move, MoveError, MoveIter, Square};
 use checke_rs::turn::Turn;
