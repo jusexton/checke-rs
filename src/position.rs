@@ -545,15 +545,14 @@ impl<'a> MoveGenerator<'a> {
 
         let move_index = (square.to_number() - 1) as usize;
         let is_king = board_state.is_king(cell);
-        let move_bitboard = match is_king {
+
+        match is_king {
             true => KING_MOVES.get(move_index),
             false => match player {
                 Player::Red => RED_PIECE_MOVES.get(move_index),
                 Player::Black => BLACK_PIECE_MOVES.get(move_index),
             },
-        };
-
-        move_bitboard
+        }
     }
 }
 
@@ -563,7 +562,9 @@ impl<'a> MoveGenerator<'a> {
 #[derive(Debug, Error, PartialEq)]
 pub enum MoveError {
     /// The value given could not be converted into a move or turn, such as malformed notation.
-    #[error("Move data was incorrectly formed. Ensure that the source and destination values are valid squares.")]
+    #[error(
+        "Move data was incorrectly formed. Ensure that the source and destination values are valid squares."
+    )]
     InvalidConstruction,
 
     /// The source square is empty.
@@ -578,7 +579,9 @@ pub enum MoveError {
 
     /// The piece cannot travel that way: not a diagonal step or jump, or backward for an
     /// uncrowned piece.
-    #[error("The provided destination was illegal. The selected piece can not legally move to the provided destination.")]
+    #[error(
+        "The provided destination was illegal. The selected piece can not legally move to the provided destination."
+    )]
     IllegalDestination,
 
     /// The game has already been won or drawn.
@@ -700,10 +703,10 @@ impl<'a> MoveValidator<'a> {
         if self.board_state.all_pieces() & m.destination != 0 {
             return Err(MoveError::DestinationOccupied);
         }
-        if let Some(piece) = m.capture() {
-            if !self.board_state.is_other_player_piece(piece) {
-                return Err(MoveError::InvalidCapture);
-            }
+        if let Some(piece) = m.capture()
+            && !self.board_state.is_other_player_piece(piece)
+        {
+            return Err(MoveError::InvalidCapture);
         }
 
         Ok(())

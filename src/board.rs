@@ -683,10 +683,10 @@ impl Board {
         if was_king {
             board_state.kings ^= move_mask;
         }
-        if let Some(capture) = m.capture() {
-            if board_state.is_king(capture) {
-                board_state.kings ^= capture;
-            }
+        if let Some(capture) = m.capture()
+            && board_state.is_king(capture)
+        {
+            board_state.kings ^= capture;
         }
 
         match board_state.current_player {
