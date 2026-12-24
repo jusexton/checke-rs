@@ -18,7 +18,7 @@
 //! ```
 
 use crate::board::{Board, BoardState, Player};
-use crate::position::{Move, MoveValidator};
+use crate::movegen;
 use crate::turn::Turn;
 
 // Larger than any evaluation. A loss `ply` turns ahead scores `ply - WIN`.
@@ -89,10 +89,10 @@ impl Ai {
         let mut search = board.fork();
         let mut best = None;
         let mut alpha = -WIN;
-        for candidate in legal_turns(board.current_state()) {
+        for candidate in movegen::successors(board.current_state()) {
             search.push_state(candidate.state);
             let score = -negamax(&mut search, self.lookahead - 1, 1, -WIN, -alpha);
-            search.pop_turn();
+            search.pop_state();
 
             if score > alpha {
                 alpha = score;
@@ -100,14 +100,14 @@ impl Ai {
             }
         }
 
-        best.map(|moves| Turn::new(moves).expect("converting a Move to a Move cannot fail"))
+        best.map(Turn::from_moves)
     }
 }
 
 // Scores the position for the player to move. This is minimax written from the point of view of
 // whoever is moving: the opponent's best score, negated, is our score.
 fn negamax(board: &mut Board, depth: u8, ply: i32, mut alpha: i32, beta: i32) -> i32 {
-    let candidates = legal_turns(board.current_state());
+    let candidates = movegen::successors(board.current_state());
     // Having no legal turn loses, even if a draw rule is met too.
     let Some(first) = candidates.first() else {
         return ply - WIN;
@@ -123,7 +123,7 @@ fn negamax(board: &mut Board, depth: u8, ply: i32, mut alpha: i32, beta: i32) ->
     for candidate in candidates {
         board.push_state(candidate.state);
         let score = -negamax(board, depth.saturating_sub(1), ply + 1, -beta, -alpha);
-        board.pop_turn();
+        board.pop_state();
 
         if score >= beta {
             return beta;
@@ -161,87 +161,4 @@ fn evaluate(state: &BoardState) -> i32 {
             }
         })
         .sum()
-}
-
-// A complete turn and the position it leads to.
-struct Candidate {
-    moves: Vec<Move>,
-    state: BoardState,
-}
-
-// Every complete turn the current player may make.
-fn legal_turns(state: &BoardState) -> Vec<Candidate> {
-    let validator = MoveValidator::new(state);
-    let moves: Vec<Move> = state
-        .current_player_pieces()
-        .used_cells()
-        .flat_map(|cell| validator.moves_from(cell))
-        .collect();
-    let must_capture = moves.iter().any(|m| m.capture().is_some());
-
-    let mut turns = Vec::new();
-    for m in moves {
-        if m.capture().is_some() == must_capture {
-            complete_turn(state.clone(), vec![m], &mut turns);
-        }
-    }
-    turns
-}
-
-// Applies the last of `moves` to `state`, then follows every way of finishing the turn.
-fn complete_turn(mut state: BoardState, moves: Vec<Move>, turns: &mut Vec<Candidate>) {
-    let last = &moves[moves.len() - 1];
-    let crowned = Board::apply_move(&mut state, last);
-
-    if last.capture().is_some() && !crowned {
-        let mut jumps = MoveValidator::new(&state).moves_from(last.destination());
-        jumps.retain(|m| m.capture().is_some());
-
-        if !jumps.is_empty() {
-            for jump in jumps {
-                let mut longer = moves.clone();
-                longer.push(jump);
-                complete_turn(state.clone(), longer, turns);
-            }
-            return;
-        }
-    }
-
-    state.current_player = state.next_player();
-    turns.push(Candidate { moves, state });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::board::BoardStatus;
-    use crate::position::MoveIter;
-
-    // The search relies on its own turn generation, so check it against the engine's rules in
-    // every position of a few games.
-    #[test]
-    fn test_legal_turns_agree_with_the_board() {
-        for seed in 0..20 {
-            let mut board = Board::default();
-            let mut choice: usize = seed;
-
-            while board.status() == BoardStatus::OnGoing {
-                let state = board.current_state().clone();
-                let candidates = legal_turns(&state);
-
-                for m in MoveIter::new(&state, state.current_player()) {
-                    assert!(candidates.iter().any(|c| c.moves[0] == m));
-                }
-                for candidate in &candidates {
-                    let turn = Turn::new(candidate.moves.clone()).unwrap();
-                    assert_eq!(board.push_turn(turn), Ok(&candidate.state));
-                    board.pop_turn();
-                }
-
-                choice = choice.wrapping_mul(31).wrapping_add(17);
-                let chosen = &candidates[choice % candidates.len()];
-                board.push_state(chosen.state.clone());
-            }
-        }
-    }
 }

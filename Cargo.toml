@@ -8,14 +8,16 @@ readme = "README.md"
 license = "MIT"
 repository = "https://github.com/jusexton/checke-rs"
 
-[dependencies]
-num = "0.4.0"
-num-derive = "0.4.0"
-num-traits = "0.2.15"
+[package.metadata.docs.rs]
+all-features = true
 
-lazy_static = "1.4.0"
-thiserror = "1.0.40"
-regex = "1.8.3"
+[dependencies]
+thiserror = "2.0.24"
+serde = { version = "1.0.230", features = ["derive"], optional = true }
 
 [dev-dependencies]
-test-case = "3.1.0"
+serde_json = "1.0.157"
+test-case = "3.4.1"
+
+[features]
+serde = ["dep:serde"]

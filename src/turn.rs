@@ -1,5 +1,7 @@
 //! Turns: everything one player does before the opponent plays.
 
+use std::fmt;
+
 use crate::position::{Move, NotationError};
 
 /// An ordered list of [Move]s made by one player.
@@ -22,12 +24,16 @@ use crate::position::{Move, NotationError};
 ///
 /// assert_eq!(from_notation.moves(), from_moves.moves());
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Turn {
     moves: Vec<Move>,
 }
 
 impl Turn {
+    pub(crate) fn from_moves(moves: Vec<Move>) -> Self {
+        Turn { moves }
+    }
+
     /// Creates a turn from any sequence of values that convert into [Move]s, such as notation
     /// strings, [Square](crate::position::Square) pairs or moves. Use this when the number of
     /// moves is only known at run time.
@@ -92,6 +98,27 @@ impl Turn {
     /// Returns the moves in the order they are made.
     pub fn moves(&self) -> &Vec<Move> {
         &self.moves
+    }
+}
+
+/// Writes the turn in the notation read by [Turn::from_notation], such as `"1x10,10x19"`.
+///
+/// ```
+/// use checke_rs::turn::Turn;
+///
+/// let turn = Turn::from_notation("1-10,10-19").unwrap();
+///
+/// assert_eq!(turn.to_string(), "1x10,10x19");
+/// ```
+impl fmt::Display for Turn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, m) in self.moves.iter().enumerate() {
+            if index > 0 {
+                f.write_str(",")?;
+            }
+            m.fmt(f)?;
+        }
+        Ok(())
     }
 }
 

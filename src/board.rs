@@ -8,8 +8,9 @@ use std::collections::VecDeque;
 
 use thiserror::Error;
 
-use crate::bitboard::{BitBoard, MonoBitBoard};
-use crate::position::{Move, MoveError, MoveIter, MoveValidator, Square};
+use crate::bitboard::{BitBoard, DARK_SQUARES, MonoBitBoard};
+use crate::movegen;
+use crate::position::{Move, MoveError, MoveValidator, Square};
 use crate::turn::Turn;
 
 /// Where the red pieces start: squares 21-32.
@@ -37,33 +38,39 @@ pub const KING_SQUARES: BitBoard =
 /// };
 /// assert_eq!(message, "Keep playing");
 /// ```
-#[derive(Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BoardStatus {
     /// The player to move has at least one legal move and no draw rule has been met.
     OnGoing,
 
-    /// The player to move has no legal move, either because every piece has been captured or
-    /// because the remaining pieces are blocked.
+    /// A player has won: the opponent has no legal move, because every piece has been captured
+    /// or the remaining pieces are blocked, or the opponent resigned (see
+    /// [Board::resigned_player]).
     Complete {
-        /// The opponent of the player who cannot move.
+        /// The opponent of the player who cannot move or resigned.
         winner: Player,
     },
 
-    /// The game has ended without a winner due to one of the board's [DrawRules].
+    /// The game has ended without a winner.
     Draw {
-        /// The rule that was met.
+        /// Why the game was drawn.
         reason: DrawReason,
     },
 }
 
-/// The draw rule that ended a game.
-#[derive(Copy, Clone, Debug, PartialEq)]
+/// Why a game was drawn.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DrawReason {
     /// Too many moves were made without a capture or an uncrowned piece moving.
     MoveLimit,
 
     /// The same position, with the same player to move, occurred too many times.
     Repetition,
+
+    /// The players agreed to a draw. See [Board::agree_draw].
+    Agreement,
 }
 
 /// Configures when a game is declared a draw. A rule set to `None` is disabled.
@@ -86,7 +93,8 @@ pub enum DrawReason {
 ///
 /// assert_eq!(board.draw_rules().repetition_limit, Some(3));
 /// ```
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DrawRules {
     /// Number of turns each player may take without either side capturing or moving an
     /// uncrowned piece. A value of zero draws the game immediately.
@@ -118,7 +126,8 @@ impl Default for DrawRules {
 }
 
 /// One of the two sides in a game, named after the color of its pieces.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Player {
     /// Starts on squares 21-32, moves toward square 1 and moves second.
     Red,
@@ -126,8 +135,19 @@ pub enum Player {
     Black,
 }
 
+impl Player {
+    /// Returns the other player.
+    pub fn opponent(self) -> Player {
+        match self {
+            Player::Red => Player::Black,
+            Player::Black => Player::Red,
+        }
+    }
+}
+
 /// A piece on the board, as returned by [BoardState::piece_at] and [BoardState::squares].
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Piece {
     /// The side the piece belongs to.
     pub player: Player,
@@ -138,8 +158,9 @@ pub struct Piece {
 /// A snapshot of the game: where the pieces are and whose turn it is.
 ///
 /// Get snapshots from [Board::current_state], [Board::initial_state] or [Board::state_stack].
-/// The fields are public, but changing a cloned snapshot does not affect any [Board]. To set up a
-/// custom position use [BoardBuilder].
+/// The fields are public, but changing a cloned snapshot does not affect any [Board]. To start a
+/// game from a custom position use [BoardBuilder] or [Board::from_state]. Single positions can
+/// also be written as text: see [fen](crate::fen).
 ///
 /// To see what is on the board use [BoardState::squares], or [BoardState::piece_at] for a single
 /// square. Methods that return sets of squares use [BitBoard]s.
@@ -176,7 +197,7 @@ pub struct Piece {
 /// assert_eq!(picture[0], " b b b b");
 /// assert_eq!(picture[3], ". . . . ");
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BoardState {
     /// The player whose turn it is.
     pub current_player: Player,
@@ -295,10 +316,56 @@ impl BoardState {
 
     /// Returns the opponent of the player whose turn it is.
     pub fn next_player(&self) -> Player {
-        match self.current_player {
-            Player::Red => Player::Black,
-            Player::Black => Player::Red,
+        self.current_player.opponent()
+    }
+
+    /// Returns every complete turn the current player may make, including every jump of each
+    /// multi-jump.
+    ///
+    /// Draw rules are not considered, since a single state has no history. To respect them use
+    /// [Board::legal_turns].
+    ///
+    /// ```
+    /// use checke_rs::board::BoardState;
+    ///
+    /// let turns = BoardState::default().legal_turns();
+    ///
+    /// assert_eq!(turns.len(), 7);
+    /// assert!(turns.iter().any(|turn| turn.to_string() == "11-15"));
+    /// ```
+    pub fn legal_turns(&self) -> Vec<Turn> {
+        movegen::successors(self)
+            .into_iter()
+            .map(|successor| Turn::from_moves(successor.moves))
+            .collect()
+    }
+
+    // Checks that the position is one a game could be played from.
+    pub(crate) fn check(&self) -> Result<(), BoardCreationError> {
+        if !(self.red_pieces & self.black_pieces).empty() {
+            return Err(BoardCreationError::DuplicateAssignments);
         }
+        if self.all_pieces() & DARK_SQUARES != self.all_pieces() {
+            return Err(BoardCreationError::PieceOnLightSquare);
+        }
+        if self.kings & self.all_pieces() != self.kings {
+            return Err(BoardCreationError::KingWithoutPiece);
+        }
+        for player in [Player::Black, Player::Red] {
+            if self.pieces_by_player(player).used_cells().count() > 12 {
+                return Err(BoardCreationError::TooManyPieces { player });
+            }
+        }
+        for (square, piece) in self.squares() {
+            let crowning_row = |player| match player {
+                Player::Black => 7,
+                Player::Red => 0,
+            };
+            if piece.is_some_and(|p| !p.is_king && square.row() == crowning_row(p.player)) {
+                return Err(BoardCreationError::UncrownedPieceOnKingRow { square });
+            }
+        }
+        Ok(())
     }
 
     /// Returns the squares holding pieces of the player whose turn it is.
@@ -389,7 +456,7 @@ impl BoardState {
             let pieces = state.pieces_by_player(player);
             pieces ^ (pieces & state.all_kings())
         };
-        let piece_count = |state: &BoardState| state.all_pieces().used_cells().count();
+        let piece_count = |state: &BoardState| state.all_pieces().bits().count_ones();
 
         piece_count(self) != piece_count(next)
             || men(self, Player::Red) != men(next, Player::Red)
@@ -417,10 +484,19 @@ impl BoardState {
 /// assert_eq!(board.state_stack().len(), 4);
 /// # Ok::<(), checke_rs::position::MoveError>(())
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Board {
     history: VecDeque<BoardState>,
+    turns: Vec<Turn>,
     draw_rules: DrawRules,
+    ending: Option<Ending>,
+}
+
+// A way for the players to end a game that the position does not show.
+#[derive(Copy, Clone, Debug)]
+pub(crate) enum Ending {
+    Resignation(Player),
+    Agreement,
 }
 
 impl Default for Board {
@@ -435,8 +511,32 @@ impl Board {
     pub(crate) fn new(initial_state: BoardState, draw_rules: DrawRules) -> Self {
         Board {
             history: VecDeque::from([initial_state]),
+            turns: Vec::new(),
             draw_rules,
+            ending: None,
         }
+    }
+
+    /// Creates a game that starts from the given position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [BoardCreationError] if no game could be played from the position: see
+    /// [BoardBuilder] for what is checked.
+    ///
+    /// ```
+    /// use checke_rs::board::{Board, BoardState, DrawRules};
+    ///
+    /// let state: BoardState = "B:W18:BK10".parse()?;
+    /// let board = Board::from_state(state, DrawRules::default())?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn from_state(
+        state: BoardState,
+        draw_rules: DrawRules,
+    ) -> Result<Self, BoardCreationError> {
+        state.check()?;
+        Ok(Board::new(state, draw_rules))
     }
 
     /// Creates a new game like [Board::default], but with the given draw rules.
@@ -522,9 +622,22 @@ impl Board {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn status(&self) -> BoardStatus {
+        match self.ending {
+            Some(Ending::Resignation(player)) => {
+                return BoardStatus::Complete {
+                    winner: player.opponent(),
+                };
+            }
+            Some(Ending::Agreement) => {
+                return BoardStatus::Draw {
+                    reason: DrawReason::Agreement,
+                };
+            }
+            None => {}
+        }
+
         let current_state = self.current_state();
-        let mut player_moves = MoveIter::new(current_state, current_state.current_player);
-        if player_moves.next().is_none() {
+        if !movegen::has_legal_move(current_state) {
             return BoardStatus::Complete {
                 winner: current_state.next_player(),
             };
@@ -536,17 +649,110 @@ impl Board {
         }
     }
 
-    // A private copy of the game that a search can play ahead on.
-    pub(crate) fn fork(&self) -> Board {
-        Board {
-            history: self.history.clone(),
-            draw_rules: self.draw_rules,
+    /// Returns every complete turn that may be passed to [Board::push_turn]. The list is empty
+    /// once the game is over.
+    ///
+    /// ```
+    /// use checke_rs::board::Board;
+    ///
+    /// let mut board = Board::default();
+    /// let turn = board.legal_turns().remove(0);
+    /// board.push_turn(turn)?;
+    /// # Ok::<(), checke_rs::position::MoveError>(())
+    /// ```
+    pub fn legal_turns(&self) -> Vec<Turn> {
+        if self.is_game_concluded() {
+            Vec::new()
+        } else {
+            self.current_state().legal_turns()
         }
     }
 
-    // Adds a state without validating it. The caller must have derived it from a legal turn.
+    /// Returns the turns played so far, oldest first.
+    ///
+    /// ```
+    /// use checke_rs::board::Board;
+    ///
+    /// let mut board = Board::default();
+    /// board.push_turn("11-15")?;
+    /// board.push_turn("23-19")?;
+    ///
+    /// let played: Vec<String> = board.turn_history().iter().map(ToString::to_string).collect();
+    ///
+    /// assert_eq!(played, ["11-15", "23-19"]);
+    /// # Ok::<(), checke_rs::position::MoveError>(())
+    /// ```
+    pub fn turn_history(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    /// Ends the game with the given player resigning. Either player may resign at any time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [MoveError::GameConcluded] if the game is already over.
+    ///
+    /// ```
+    /// use checke_rs::board::{Board, BoardStatus, Player};
+    ///
+    /// let mut board = Board::default();
+    /// board.resign(Player::Black)?;
+    ///
+    /// assert_eq!(board.status(), BoardStatus::Complete { winner: Player::Red });
+    /// # Ok::<(), checke_rs::position::MoveError>(())
+    /// ```
+    pub fn resign(&mut self, player: Player) -> Result<(), MoveError> {
+        self.end(Ending::Resignation(player))
+    }
+
+    /// Ends the game as a draw by agreement. Getting both players to agree is up to the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [MoveError::GameConcluded] if the game is already over.
+    pub fn agree_draw(&mut self) -> Result<(), MoveError> {
+        self.end(Ending::Agreement)
+    }
+
+    /// Returns the player who resigned, if the game ended that way.
+    pub fn resigned_player(&self) -> Option<Player> {
+        match self.ending {
+            Some(Ending::Resignation(player)) => Some(player),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn end(&mut self, ending: Ending) -> Result<(), MoveError> {
+        if self.is_game_concluded() {
+            return Err(MoveError::GameConcluded);
+        }
+        self.ending = Some(ending);
+        Ok(())
+    }
+
+    #[cfg(feature = "serde")]
+    pub(crate) fn ending(&self) -> Option<Ending> {
+        self.ending
+    }
+
+    // A private copy of the game that a search can play ahead on. Only the positions are needed.
+    pub(crate) fn fork(&self) -> Board {
+        Board {
+            history: self.history.clone(),
+            turns: Vec::new(),
+            draw_rules: self.draw_rules,
+            ending: self.ending,
+        }
+    }
+
+    // Adds a state without validating it. The caller must have derived it from a legal turn, and
+    // must remove it with `pop_state`.
     pub(crate) fn push_state(&mut self, state: BoardState) {
         self.history.push_back(state);
+    }
+
+    pub(crate) fn pop_state(&mut self) {
+        self.history.pop_back();
     }
 
     pub(crate) fn draw_reason(&self) -> Option<DrawReason> {
@@ -603,9 +809,7 @@ impl Board {
     /// The board is left unchanged if any part of the turn is rejected.
     ///
     /// * [MoveError::GameConcluded] if the game is already won or drawn.
-    /// * [MoveError::InvalidConstruction] if the value cannot be converted into a turn, for
-    ///   example because the notation is malformed. Call [Turn::from_notation] yourself to
-    ///   find out why.
+    /// * [MoveError::InvalidNotation] if the text cannot be parsed, with the reason.
     /// * [MoveError::EmptyTurn] if the turn has no moves.
     /// * [MoveError::IllegalContinuation] or [MoveError::IncompleteJump] if the moves do not
     ///   form a whole turn.
@@ -648,14 +852,13 @@ impl Board {
     pub fn push_turn<T>(&mut self, turn: T) -> Result<&BoardState, MoveError>
     where
         T: TryInto<Turn>,
+        T::Error: Into<MoveError>,
     {
         if self.is_game_concluded() {
             return Err(MoveError::GameConcluded);
         }
 
-        let turn = turn
-            .try_into()
-            .map_err(|_| MoveError::InvalidConstruction)?;
+        let turn: Turn = turn.try_into().map_err(Into::into)?;
         let mut board_state = self.current_state().clone();
         let mut previous_move: Option<&Move> = None;
         let mut crowned = false;
@@ -669,7 +872,7 @@ impl Board {
                 }
             }
 
-            MoveValidator::new(&board_state).validate(m.clone())?;
+            MoveValidator::new(&board_state).validate(*m)?;
             crowned = Board::apply_move(&mut board_state, m);
             previous_move = Some(m);
         }
@@ -677,13 +880,14 @@ impl Board {
         let last_move = previous_move.ok_or(MoveError::EmptyTurn)?;
         if last_move.capture().is_some()
             && !crowned
-            && MoveValidator::new(&board_state).can_capture(last_move.destination())
+            && movegen::can_capture(&board_state, last_move.destination().into())
         {
             return Err(MoveError::IncompleteJump);
         }
 
         board_state.current_player = board_state.next_player();
         self.history.push_back(board_state);
+        self.turns.push(turn);
         Ok(self.current_state())
     }
 
@@ -691,12 +895,15 @@ impl Board {
     // Returns true if the move crowned the piece.
     pub(crate) fn apply_move(board_state: &mut BoardState, m: &Move) -> bool {
         let move_mask = m.mask();
-        let was_king = board_state.is_king(m.source());
+        let source = MonoBitBoard::from(m.source());
+        let destination = MonoBitBoard::from(m.destination());
+        let capture = m.capture().map(MonoBitBoard::from);
+        let was_king = board_state.is_king(source);
 
         if was_king {
             board_state.kings ^= move_mask;
         }
-        if let Some(capture) = m.capture()
+        if let Some(capture) = capture
             && board_state.is_king(capture)
         {
             board_state.kings ^= capture;
@@ -705,26 +912,26 @@ impl Board {
         match board_state.current_player {
             Player::Red => {
                 board_state.red_pieces ^= move_mask;
-                if let Some(capture) = m.capture() {
+                if let Some(capture) = capture {
                     board_state.black_pieces ^= capture;
                 }
             }
             Player::Black => {
                 board_state.black_pieces ^= move_mask;
-                if let Some(capture) = m.capture() {
+                if let Some(capture) = capture {
                     board_state.red_pieces ^= capture;
                 }
             }
         }
 
-        let crowned = !was_king && board_state.is_king_row(m.destination());
+        let crowned = !was_king && board_state.is_king_row(destination);
         if crowned {
-            board_state.kings ^= m.destination();
+            board_state.kings ^= destination;
         }
         crowned
     }
 
-    /// Undoes the last turn.
+    /// Undoes the last turn, and withdraws any resignation or agreed draw.
     ///
     /// Returns the state that was removed (the position *after* the undone turn), or `None` if
     /// no turns have been played. A finished game can be undone too.
@@ -743,11 +950,9 @@ impl Board {
     /// # Ok::<(), checke_rs::position::MoveError>(())
     /// ```
     pub fn pop_turn(&mut self) -> Option<BoardState> {
-        match self.history.len() {
-            // There should always be at least one state item on the stack.
-            1 => None,
-            _ => self.history.pop_back(),
-        }
+        self.ending = None;
+        self.turns.pop()?;
+        self.history.pop_back()
     }
 
     /// Returns every state of the game, oldest first.
@@ -759,12 +964,34 @@ impl Board {
     }
 }
 
-/// Error returned by [BoardBuilder::build].
-#[derive(Debug, Error, PartialEq)]
+/// Error returned when a game cannot be played from a position.
+#[derive(Copy, Clone, Debug, Error, PartialEq, Eq)]
 pub enum BoardCreationError {
     /// Two pieces were placed on the same square.
     #[error("Only a single piece can be placed per square.")]
     DuplicateAssignments,
+
+    /// A player has more than 12 pieces.
+    #[error("{player:?} cannot have more than 12 pieces.")]
+    TooManyPieces {
+        /// The player with too many pieces.
+        player: Player,
+    },
+
+    /// An uncrowned piece is on the row where it would have been crowned.
+    #[error("The piece on square {square} must be a king.")]
+    UncrownedPieceOnKingRow {
+        /// Where the piece is.
+        square: Square,
+    },
+
+    /// A [BoardState] has a piece on a light square.
+    #[error("Pieces can only be on dark squares.")]
+    PieceOnLightSquare,
+
+    /// A [BoardState] marks a king where there is no piece.
+    #[error("A king was marked on a square without a piece.")]
+    KingWithoutPiece,
 }
 
 #[derive(Debug)]
@@ -776,8 +1003,9 @@ struct Placement {
 
 /// Builds a [Board] with a custom starting position, for puzzles, endgames or tests.
 ///
-/// A new builder has no pieces, black to move and the default [DrawRules]. The only check made
-/// is that no square is used twice: piece counts and placement are otherwise up to you.
+/// A new builder has no pieces, black to move and the default [DrawRules]. Building checks that
+/// no square is used twice, that neither player has more than 12 pieces and that no uncrowned
+/// piece is on its crowning row (squares 29-32 for black, 1-4 for red).
 ///
 /// ```
 /// use checke_rs::board::{BoardBuilder, DrawRules, Player};
@@ -855,7 +1083,8 @@ impl BoardBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [BoardCreationError::DuplicateAssignments] if two pieces share a square.
+    /// Returns a [BoardCreationError] if two pieces share a square, a player has more than 12
+    /// pieces or an uncrowned piece is on its crowning row.
     pub fn build(&self) -> Result<Board, BoardCreationError> {
         let mut red_pieces = BitBoard::new(0);
         let mut black_pieces = BitBoard::new(0);
@@ -884,8 +1113,7 @@ impl BoardBuilder {
             black_pieces,
             kings,
         };
-        let board = Board::new(initial_state, self.draw_rules);
-        Ok(board)
+        Board::from_state(initial_state, self.draw_rules)
     }
 }
 

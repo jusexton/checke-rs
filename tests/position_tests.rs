@@ -1,4 +1,3 @@
-use checke_rs::bitboard::MonoBitBoard;
 use checke_rs::board::{BoardState, Player};
 use checke_rs::position::{Move, MoveError, MoveIter, MoveValidator, Square};
 
@@ -9,7 +8,7 @@ fn test_capturing_move_creates_capture() {
     let capture = m.capture();
 
     let piece = capture.expect("Expected capture piece to exist.");
-    assert_eq!(piece, MonoBitBoard::from(Square::Six));
+    assert_eq!(piece, Square::Six);
 }
 
 #[test]

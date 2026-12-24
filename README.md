@@ -56,6 +56,34 @@ fn main() {
 }
 ```
 
+## Listing and Recording Turns
+
+```rust
+use checke_rs::board::{Board, DrawRules};
+
+fn main() {
+    let mut board = Board::default();
+
+    // Every complete turn, including multi-jumps.
+    for turn in board.legal_turns() {
+        println!("{turn}");
+    }
+    board.push_turn("11-15").unwrap();
+
+    // Save the game as PDN and load it again.
+    let saved = board.to_pdn();
+    let loaded = Board::from_pdn(&saved, DrawRules::default()).unwrap();
+    assert_eq!(loaded.turn_history(), board.turn_history());
+
+    // Single positions can be written as FEN.
+    println!("{}", board.current_state().to_fen());
+}
+```
+
+Games can also end by `Board::resign` or `Board::agree_draw`.
+
+Enable the `serde` feature to serialize boards, positions and turns.
+
 ## Documentation
 
 Run `cargo doc --open` for the full API guide, including square numbering, how turns are written

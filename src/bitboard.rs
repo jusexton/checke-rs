@@ -28,21 +28,16 @@
 //! byte, the most significant bit is the left edge of the
 //! [board diagram](crate#square-numbering). So square 1 is bit 62 and square 32 is bit 1.
 
-use std::ops::{BitAnd, BitOr, BitXor, BitXorAssign, Range, ShlAssign, ShrAssign};
+use std::hash::{Hash, Hasher};
+use std::ops::{BitAnd, BitOr, BitXor, BitXorAssign, ShlAssign, ShrAssign};
 
 use thiserror::Error;
 
-/// Every even-numbered bit.
-///
-/// Despite the name, this is **not** the set of dark (playable) squares. It selects alternating
-/// columns, which includes squares 1-4, 9-12, 17-20 and 25-28 along with 16 unused cells.
-pub const BLACK_SQUARES: BitBoard = BitBoard(0x5555555555555555);
+/// The 32 dark squares, which are the only ones pieces can use.
+pub const DARK_SQUARES: BitBoard = BitBoard(0x55AA55AA55AA55AA);
 
-/// Every odd-numbered bit.
-///
-/// Despite the name, this is **not** the set of light squares. It selects alternating columns,
-/// which includes squares 5-8, 13-16, 21-24 and 29-32 along with 16 unused cells.
-pub const WHITE_SQUARES: BitBoard = BitBoard(0xAAAAAAAAAAAAAAAA);
+/// The 32 light squares, which are never used.
+pub const LIGHT_SQUARES: BitBoard = BitBoard(0xAA55AA55AA55AA55);
 
 /// The four corner cells of the 8x8 board.
 pub const CORNER_SQUARES: BitBoard = BitBoard(0x8100000000000081);
@@ -89,6 +84,10 @@ impl BitBoard {
     /// Creates a set from raw bits.
     pub const fn new(value: u64) -> Self {
         Self(value)
+    }
+
+    pub(crate) const fn bits(self) -> u64 {
+        self.0
     }
 
     /// Returns true if the set has no cells.
@@ -164,7 +163,9 @@ impl BitXorAssign<MonoBitBoard> for BitBoard {
 
 /// Error returned when a value does not have exactly one bit set.
 #[derive(Debug, Error)]
-#[error("MonoBitBoard can only be constructed with a value that contains a single bit with the value of 1.")]
+#[error(
+    "MonoBitBoard can only be constructed with a value that contains a single bit with the value of 1."
+)]
 pub struct MonoBitBoardError;
 
 /// A single board cell, stored as a `u64` with exactly one bit set.
@@ -178,6 +179,15 @@ pub struct MonoBitBoardError;
 pub struct MonoBitBoard(u64);
 
 impl MonoBitBoard {
+    // The caller must ensure that exactly one bit is set.
+    pub(crate) const fn from_bit(value: u64) -> Self {
+        MonoBitBoard(value)
+    }
+
+    pub(crate) const fn bits(self) -> u64 {
+        self.0
+    }
+
     /// Creates a cell from raw bits. The cell does not have to be a playable square.
     ///
     /// # Errors
@@ -245,6 +255,15 @@ macro_rules! impl_equals {
             }
         }
 
+        impl Eq for $x {}
+
+        // Written by hand to stay in step with the PartialEq above.
+        impl Hash for $x {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                self.0.hash(state)
+            }
+        }
+
         impl PartialEq<u64> for $x {
             fn eq(&self, other: &u64) -> bool {
                 self.0 == *other
@@ -264,16 +283,15 @@ impl_equals!(BitBoard, MonoBitBoard);
 
 /// Iterator over the cells of a [BitBoard], created by [BitBoard::used_cells].
 pub struct CellIter {
-    bitboard: BitBoard,
-    iter: Range<usize>,
+    // The cells not yet returned.
+    remaining: u64,
 }
 
 impl CellIter {
     /// Creates an iterator over the cells of the given set.
     pub fn new(bitboard: BitBoard) -> Self {
         CellIter {
-            bitboard,
-            iter: 0..64,
+            remaining: bitboard.0,
         }
     }
 }
@@ -282,9 +300,11 @@ impl Iterator for CellIter {
     type Item = MonoBitBoard;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.iter
-            .by_ref()
-            .find(|index| self.bitboard.0 & (1 << index) != 0)
-            .map(|index| MonoBitBoard::new(1 << index).unwrap())
+        if self.remaining == 0 {
+            return None;
+        }
+        let lowest = self.remaining & self.remaining.wrapping_neg();
+        self.remaining ^= lowest;
+        Some(MonoBitBoard(lowest))
     }
 }

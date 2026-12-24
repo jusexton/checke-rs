@@ -28,7 +28,7 @@ jobs:
           exit 1
         fi
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --verbose --all-features
     - name: Authenticate with crates.io
       id: auth
       uses: rust-lang/crates-io-auth-action@v1

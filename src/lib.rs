@@ -71,17 +71,25 @@
 //! | [`turn`] | Describing what a player does in a turn |
 //! | [`position`] | Squares, moves, move validation and move listing |
 //! | [`ai`] | Playing against the computer: [`ai::Ai`] |
+//! | [`fen`] | Reading and writing single positions |
+//! | [`pdn`] | Saving and loading whole games |
+//!
+//! # Serialization
+//!
+//! Enable the `serde` feature to serialize boards, positions, turns and related types.
 //! | [`bitboard`] | The compact sets of squares returned by board queries |
 
 #![warn(missing_docs)]
 
-#[macro_use]
-extern crate num_derive;
-
 pub mod ai;
 pub mod bitboard;
 pub mod board;
+pub mod fen;
+mod movegen;
+pub mod pdn;
 pub mod position;
+#[cfg(feature = "serde")]
+mod serde_impls;
 pub mod turn;
 
 // Compiles and runs the README examples as part of `cargo test`.
