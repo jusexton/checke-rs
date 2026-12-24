@@ -1,6 +1,6 @@
 use checke_rs::bitboard::{BitBoard, MonoBitBoard};
 use checke_rs::board::{
-    Board, BoardBuilder, BoardCreationError, BoardState, BoardStatus, DrawReason, DrawRules,
+    Board, BoardBuilder, BoardCreationError, BoardState, BoardStatus, DrawReason, DrawRules, Piece,
     Player, INITIAL_KINGS, INITIAL_RED_PIECES,
 };
 use checke_rs::position::{Move, MoveError, MoveIter, Square};
@@ -474,6 +474,42 @@ fn test_having_no_moves_loses_even_when_a_draw_rule_is_met() {
         BoardStatus::Complete {
             winner: Player::Red
         }
+    );
+}
+
+#[test]
+fn test_squares_yields_every_square_with_its_piece() {
+    let board = BoardBuilder::default()
+        .piece(Player::Black, Square::Three)
+        .king(Player::Red, Square::Twenty)
+        .build()
+        .unwrap();
+
+    let squares: Vec<_> = board.current_state().squares().collect();
+    let occupied: Vec<_> = squares
+        .iter()
+        .filter_map(|&(square, piece)| Some((square, piece?)))
+        .collect();
+
+    assert_eq!(squares.len(), 32);
+    assert_eq!(
+        occupied,
+        [
+            (
+                Square::Three,
+                Piece {
+                    player: Player::Black,
+                    is_king: false
+                }
+            ),
+            (
+                Square::Twenty,
+                Piece {
+                    player: Player::Red,
+                    is_king: true
+                }
+            ),
+        ]
     );
 }
 

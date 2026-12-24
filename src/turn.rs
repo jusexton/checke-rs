@@ -1,13 +1,49 @@
+//! Turns: everything one player does before the opponent plays.
+
 use crate::position::{Move, NotationError};
 
-/// Represents a turn on a board. Turns are simply an abstraction around a collection of moves.
-/// Multiple moves are allowed per turn due to checkers allowing multiple jumps per turn.
+/// An ordered list of [Move]s made by one player.
+///
+/// Most turns are a single move. A multi-jump is one turn with a move for each jump.
+///
+/// A `Turn` only describes what a player wants to do. It is not checked against the rules until
+/// it is passed to [Board::push_turn](crate::board::Board::push_turn), which also accepts
+/// notation and arrays directly, so you often do not need to build one yourself.
+///
+/// ```
+/// use checke_rs::position::{Move, Square};
+/// use checke_rs::turn::Turn;
+///
+/// let from_notation = Turn::from_notation("1x10,10x19").unwrap();
+/// let from_moves = Turn::from([
+///     Move::from_squares(Square::One, Square::Ten),
+///     Move::from_squares(Square::Ten, Square::Nineteen),
+/// ]);
+///
+/// assert_eq!(from_notation.moves(), from_moves.moves());
+/// ```
 pub struct Turn {
     moves: Vec<Move>,
 }
 
 impl Turn {
-    /// Construct a turn from an iterable of items that can be converted into [Move] instances.
+    /// Creates a turn from any sequence of values that convert into [Move]s, such as notation
+    /// strings, [Square](crate::position::Square) pairs or moves. Use this when the number of
+    /// moves is only known at run time.
+    ///
+    /// An empty sequence is accepted here but rejected when played.
+    ///
+    /// # Errors
+    ///
+    /// Returns the conversion error of the first value that is not a valid move.
+    ///
+    /// ```
+    /// use checke_rs::turn::Turn;
+    ///
+    /// let turn = Turn::new(vec!["1x10", "10x19"]).unwrap();
+    ///
+    /// assert_eq!(turn.moves().len(), 2);
+    /// ```
     pub fn new<T, I>(moves: I) -> Result<Self, T::Error>
     where
         T: TryInto<Move>,
@@ -21,7 +57,28 @@ impl Turn {
         move_results.map(|moves| Turn { moves })
     }
 
-    /// Attempts tp create a [Turn] instance using checkers notation.
+    /// Parses a turn from checkers notation.
+    ///
+    /// The turn is a comma separated list of moves, each written as described in
+    /// [Move::from_notation]. Spaces are not allowed.
+    ///
+    /// Every jump of a multi-jump is written out in full: use `"1x10,10x19"`. The shorthand
+    /// `"1x10x19"` is not supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [NotationError] if any move cannot be parsed.
+    ///
+    /// ```
+    /// use checke_rs::position::NotationError;
+    /// use checke_rs::turn::Turn;
+    ///
+    /// assert!(Turn::from_notation("11-15").is_ok());
+    /// assert_eq!(
+    ///     Turn::from_notation("1x10x19").err(),
+    ///     Some(NotationError::InvalidFormat)
+    /// );
+    /// ```
     pub fn from_notation(text: &str) -> Result<Self, NotationError> {
         let parse_result = text
             .split(',')
@@ -31,7 +88,7 @@ impl Turn {
         parse_result.map(|moves| Turn { moves })
     }
 
-    /// Returns a reference to all moves that represent this turn in the order they should be made.
+    /// Returns the moves in the order they are made.
     pub fn moves(&self) -> &Vec<Move> {
         &self.moves
     }

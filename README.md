@@ -36,6 +36,11 @@ fn main() {
 }
 ```
 
+## Documentation
+
+Run `cargo doc --open` for the full API guide, including square numbering, how turns are written
+and examples for each type.
+
 ## Rules
 
 Turns are validated against American checkers rules: captures are mandatory, a multi-jump must be
@@ -68,4 +73,4 @@ This library is still under heavy development and breaking changes to the API ar
 
 This project is licensed under the [MIT license].
 
-[mit license]: https://github.com/JSextonn/checke-rs/blob/master/LICENSE
+[mit license]: https://github.com/jusexton/checke-rs/blob/master/LICENSE

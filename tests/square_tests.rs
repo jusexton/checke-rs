@@ -57,6 +57,17 @@ fn test_square_thirty_two_produces_correct_bitboard() {
     assert_eq!(bb, expected_bb)
 }
 
+#[test]
+fn test_row_and_column_agree_with_bitboard_layout() {
+    for square in Square::iter() {
+        // The most significant bit is the top left cell.
+        let bit = 63 - (square.row() * 8 + square.column());
+        let expected = MonoBitBoard::new(1 << bit).unwrap();
+
+        assert_eq!(MonoBitBoard::from(square), expected, "{square:?}");
+    }
+}
+
 mod move_tests {
     use test_case::test_case;
 
