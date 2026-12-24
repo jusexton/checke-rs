@@ -71,7 +71,8 @@ pub enum DrawReason {
 /// The default is a 40 move limit and threefold repetition. Draws take effect automatically:
 /// neither player has to claim them.
 ///
-/// Apply custom rules with [Board::with_draw_rules] or [BoardBuilder::draw_rules].
+/// Rules are chosen when a board is created, with [Board::with_draw_rules] or
+/// [BoardBuilder::draw_rules], and cannot be changed afterwards.
 ///
 /// ```
 /// use checke_rs::board::{Board, DrawRules};
@@ -81,7 +82,7 @@ pub enum DrawReason {
 ///     move_limit: Some(25),
 ///     ..DrawRules::default()
 /// };
-/// let board = Board::default().with_draw_rules(rules);
+/// let board = Board::with_draw_rules(rules);
 ///
 /// assert_eq!(board.draw_rules().repetition_limit, Some(3));
 /// ```
@@ -426,34 +427,32 @@ impl Default for Board {
     /// Creates a new game: pieces in their starting positions, black to move and the default
     /// [DrawRules].
     fn default() -> Self {
-        let initial_state = BoardState::default();
-        Board::new(initial_state)
+        Board::with_draw_rules(DrawRules::default())
     }
 }
 
 impl Board {
-    pub(crate) fn new(initial_state: BoardState) -> Self {
+    pub(crate) fn new(initial_state: BoardState, draw_rules: DrawRules) -> Self {
         Board {
             history: VecDeque::from([initial_state]),
-            draw_rules: DrawRules::default(),
+            draw_rules,
         }
     }
 
-    /// Returns this board with its draw rules replaced.
+    /// Creates a new game like [Board::default], but with the given draw rules.
     ///
-    /// The new rules apply to the whole history, so changing them part way through a game can
-    /// change its [status](Board::status).
+    /// The rules are fixed for the life of the board. For a custom position, use
+    /// [BoardBuilder::draw_rules] instead.
     ///
     /// ```
     /// use checke_rs::board::{Board, DrawRules};
     ///
-    /// let board = Board::default().with_draw_rules(DrawRules::none());
+    /// let board = Board::with_draw_rules(DrawRules::none());
     ///
     /// assert_eq!(board.draw_rules().move_limit, None);
     /// ```
-    pub fn with_draw_rules(mut self, draw_rules: DrawRules) -> Self {
-        self.draw_rules = draw_rules;
-        self
+    pub fn with_draw_rules(draw_rules: DrawRules) -> Self {
+        Board::new(BoardState::default(), draw_rules)
     }
 
     /// Returns the draw rules this board is played with.
@@ -475,8 +474,7 @@ impl Board {
     /// );
     /// ```
     pub fn empty() -> Self {
-        let initial_state = BoardState::empty();
-        Board::new(initial_state)
+        Board::new(BoardState::empty(), DrawRules::default())
     }
 
     /// Returns the position the game started from.
@@ -873,7 +871,7 @@ impl BoardBuilder {
             black_pieces,
             kings,
         };
-        let board = Board::new(initial_state).with_draw_rules(self.draw_rules);
+        let board = Board::new(initial_state, self.draw_rules);
         Ok(board)
     }
 }

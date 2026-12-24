@@ -467,7 +467,10 @@ fn test_capturing_a_king_resets_move_limit() {
 
 #[test]
 fn test_having_no_moves_loses_even_when_a_draw_rule_is_met() {
-    let board = Board::empty().with_draw_rules(move_limit(0));
+    let board = BoardBuilder::default()
+        .draw_rules(move_limit(0))
+        .build()
+        .unwrap();
 
     assert_eq!(
         board.status(),

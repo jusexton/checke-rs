@@ -50,18 +50,18 @@ completed, and crowning a piece ends the turn. A player with no legal move loses
 
 By default a game is drawn once each player has made 40 moves without a capture or an uncrowned
 piece moving, or once a position occurs three times. Both limits can be changed, or disabled with
-`None`.
+`None`. The rules are set when a board is created and cannot be changed afterwards.
 
 ```rust
 use checke_rs::board::{Board, DrawRules};
 
 fn main() {
-    let custom = Board::default().with_draw_rules(DrawRules {
+    let custom = Board::with_draw_rules(DrawRules {
         move_limit: Some(25),
         repetition_limit: None,
     });
 
-    let no_draws = Board::default().with_draw_rules(DrawRules::none());
+    let no_draws = Board::with_draw_rules(DrawRules::none());
 }
 ```
 
@@ -69,7 +69,7 @@ fn main() {
 
 This library is still under heavy development and breaking changes to the API are almost a certainty!
 
-## License
+## Licensec
 
 This project is licensed under the [MIT license].
 
