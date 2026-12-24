@@ -7,19 +7,22 @@ Feature rich and easy to use checkers engine written in the rust programming lan
 ## Quick Look
 
 ```rust
+use checke_rs::board::Board;
+
 fn main() {
     // Initializes a new board with classical checkers starting positions.
-    let board = Board::default();
+    let mut board = Board::default();
 
-    // Commence the game by pushing turns. 
-    // Turns can be represented by many different types and can consist of many moves.
-    board.push_turn("23x18").unwrap();
+    // Commence the game by pushing turns. Black moves first.
+    // Turns can be represented by many different types. A multi-jump is written as
+    // a comma separated list of captures, such as "1x10,10x19".
+    board.push_turn("11-15").unwrap();
 
     // Easily revert turns by popping the last turn made.
     let popped_state = board.pop_turn();
 
     // The state of the game can easily be iterated via history.
-    for state in board.history {
+    for state in board.state_stack() {
         // Iterate each state the board was ever in
     }
 
@@ -30,6 +33,30 @@ fn main() {
     // Board state contains the state of the game at a given point in time.
     let black_pieces = current_state.black_pieces();
     let red_kings = current_state.red_kings();
+}
+```
+
+## Rules
+
+Turns are validated against American checkers rules: captures are mandatory, a multi-jump must be
+completed, and crowning a piece ends the turn. A player with no legal move loses.
+
+### Draws
+
+By default a game is drawn once each player has made 40 moves without a capture or an uncrowned
+piece moving, or once a position occurs three times. Both limits can be changed, or disabled with
+`None`.
+
+```rust
+use checke_rs::board::{Board, DrawRules};
+
+fn main() {
+    let custom = Board::default().with_draw_rules(DrawRules {
+        move_limit: Some(25),
+        repetition_limit: None,
+    });
+
+    let no_draws = Board::default().with_draw_rules(DrawRules::none());
 }
 ```
 

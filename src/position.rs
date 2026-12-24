@@ -1,5 +1,3 @@
-use std::convert::Infallible;
-
 use lazy_static::lazy_static;
 use regex::{Captures, Regex};
 use thiserror::Error;
@@ -285,22 +283,17 @@ impl TryFrom<&str> for Move {
     }
 }
 
-impl TryFrom<(MonoBitBoard, MonoBitBoard)> for Move {
-    type Error = Infallible;
-
+impl From<(MonoBitBoard, MonoBitBoard)> for Move {
     /// Converts a tuple of [MonoBitBoard] into a [Move] instance.
-    fn try_from(value: (MonoBitBoard, MonoBitBoard)) -> Result<Self, Self::Error> {
-        Ok(Move::new(value.0, value.1))
+    fn from(value: (MonoBitBoard, MonoBitBoard)) -> Self {
+        Move::new(value.0, value.1)
     }
 }
 
-impl TryFrom<(Square, Square)> for Move {
-    type Error = Infallible;
-
+impl From<(Square, Square)> for Move {
     /// Converts a tuple of [Square] into a [Move] instance.
-    fn try_from(value: (Square, Square)) -> Result<Self, Self::Error> {
-        let m = Move::new(MonoBitBoard::from(value.0), MonoBitBoard::from(value.1));
-        Ok(m)
+    fn from(value: (Square, Square)) -> Self {
+        Move::from_squares(value.0, value.1)
     }
 }
 
@@ -430,9 +423,7 @@ impl<'a> MoveGenerator<'a> {
     pub fn by_cell(&self, cell: MonoBitBoard) -> impl Iterator<Item = Move> {
         let inf_cell_iter = [cell].into_iter().cycle();
         let moves_by_cell = self.moves_by_cell(cell);
-        inf_cell_iter
-            .zip(moves_by_cell)
-            .map(|m| Move::try_from(m).unwrap())
+        inf_cell_iter.zip(moves_by_cell).map(Move::from)
     }
 
     fn moves_by_cell(&self, cell: MonoBitBoard) -> CellIter {
@@ -490,6 +481,18 @@ pub enum MoveError {
 
     #[error("A capture move must jump a square containing an enemy piece.")]
     InvalidCapture,
+
+    #[error("A capture is available and must be taken.")]
+    CaptureRequired,
+
+    #[error("A turn must contain at least one move.")]
+    EmptyTurn,
+
+    #[error("Only further captures by the same uncrowned piece can follow a capture.")]
+    IllegalContinuation,
+
+    #[error("The jumping piece can still capture and must continue.")]
+    IncompleteJump,
 }
 
 /// Capable of validating that a given move is valid provided additional [BoardState] context.
@@ -513,7 +516,25 @@ impl<'a> MoveValidator<'a> {
         self.valid_piece_selection(&m)?;
         self.valid_destination(&m)?;
 
+        if m.capture().is_none() && self.capture_available() {
+            return Err(MoveError::CaptureRequired);
+        }
+
         Ok(())
+    }
+
+    /// Returns true if the current player's piece on the given square is able to capture.
+    pub(crate) fn can_capture(&self, cell: MonoBitBoard) -> bool {
+        MoveGenerator::new(self.board_state, self.board_state.current_player)
+            .by_cell(cell)
+            .any(|m| m.capture().is_some() && self.valid_destination(&m).is_ok())
+    }
+
+    fn capture_available(&self) -> bool {
+        self.board_state
+            .current_player_pieces()
+            .used_cells()
+            .any(|cell| self.can_capture(cell))
     }
 
     fn valid_piece_selection(&self, m: &Move) -> Result<(), MoveError> {
@@ -547,9 +568,11 @@ impl<'a> MoveValidator<'a> {
 }
 
 /// Iterator capable of generating all possible moves for a given [BoardState]
-/// and [Player] of that board.
+/// and [Player] of that board. Each item is a single move, so a multi-jump only yields
+/// its first capture here.
 pub struct MoveIter<'a> {
     player_pieces: CellIter,
+    piece_moves: std::vec::IntoIter<Move>,
     generator: MoveGenerator<'a>,
     validator: MoveValidator<'a>,
 }
@@ -563,6 +586,7 @@ impl<'a> MoveIter<'a> {
 
         MoveIter {
             player_pieces,
+            piece_moves: Vec::new().into_iter(),
             generator,
             validator,
         }
@@ -573,9 +597,21 @@ impl<'a> Iterator for MoveIter<'a> {
     type Item = Move;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.player_pieces
-            .by_ref()
-            .flat_map(|piece| self.generator.by_cell(piece))
-            .find(|m| self.validator.validate(m.clone()).is_ok())
+        loop {
+            let validator = &self.validator;
+            let next_move = self
+                .piece_moves
+                .find(|m| validator.validate(m.clone()).is_ok());
+            if next_move.is_some() {
+                return next_move;
+            }
+
+            let piece = self.player_pieces.next()?;
+            self.piece_moves = self
+                .generator
+                .by_cell(piece)
+                .collect::<Vec<_>>()
+                .into_iter();
+        }
     }
 }

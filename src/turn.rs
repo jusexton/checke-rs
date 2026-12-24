@@ -1,5 +1,3 @@
-use std::convert::Infallible;
-
 use crate::position::{Move, NotationError};
 
 /// Represents a turn on a board. Turns are simply an abstraction around a collection of moves.
@@ -50,13 +48,13 @@ impl TryFrom<&str> for Turn {
 
 /// Allows array of any value that can be converted into a [Move]
 /// to be easily converted into turn instances.
-impl<T, const N: usize> TryFrom<[T; N]> for Turn
+impl<T, const N: usize> From<[T; N]> for Turn
 where
     T: Into<Move>,
 {
-    type Error = Infallible;
-
-    fn try_from(value: [T; N]) -> Result<Self, Self::Error> {
-        Ok(Turn::new(value).unwrap())
+    fn from(value: [T; N]) -> Self {
+        Turn {
+            moves: value.into_iter().map(Into::into).collect(),
+        }
     }
 }

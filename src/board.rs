@@ -25,6 +25,52 @@ pub enum BoardStatus {
     /// The player to move no longer have any valid moves and therefore the game has been
     /// completed.
     Complete { winner: Player },
+
+    /// The game has ended without a winner due to one of the board's [DrawRules].
+    Draw { reason: DrawReason },
+}
+
+/// The draw rule that ended a game.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum DrawReason {
+    /// Too many moves were made without a capture or an uncrowned piece moving.
+    MoveLimit,
+
+    /// The same position, with the same player to move, occurred too many times.
+    Repetition,
+}
+
+/// Configures when a game is declared a draw. A rule set to `None` is disabled.
+///
+/// The default is a 40 move limit and threefold repetition.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DrawRules {
+    /// Number of moves each player may make without either side capturing or moving an
+    /// uncrowned piece.
+    pub move_limit: Option<u32>,
+
+    /// Number of times a position must occur to draw the game. Values below two draw the game
+    /// immediately.
+    pub repetition_limit: Option<u32>,
+}
+
+impl DrawRules {
+    /// Disables all draw rules.
+    pub fn none() -> Self {
+        DrawRules {
+            move_limit: None,
+            repetition_limit: None,
+        }
+    }
+}
+
+impl Default for DrawRules {
+    fn default() -> Self {
+        DrawRules {
+            move_limit: Some(40),
+            repetition_limit: Some(3),
+        }
+    }
 }
 
 /// Represents the player disc color
@@ -110,7 +156,7 @@ impl BoardState {
     /// Returns true if there is a piece occupying the given square and it belongs to the player
     /// not currently active. Otherwise, returns false.
     pub fn is_other_player_piece(&self, bitboard: MonoBitBoard) -> bool {
-        !self.is_current_player_piece(bitboard)
+        self.pieces_by_player(self.next_player()) & bitboard != 0
     }
 
     /// Returns true if there is a piece occupying the given square. Otherwise, returns false.
@@ -140,7 +186,7 @@ impl BoardState {
 
     /// Retrieves a bitboard representing where the black king pieces are on the board.
     pub fn black_kings(&self) -> BitBoard {
-        self.black_pieces() & self.all_pieces()
+        self.black_pieces() & self.all_kings()
     }
 
     /// Retrieves a bitboard representing where all kings of a specified player are on the board.
@@ -164,12 +210,26 @@ impl BoardState {
     pub fn is_king_row(&self, bitboard: MonoBitBoard) -> bool {
         KING_SQUARES & bitboard != 0
     }
+
+    // True if a capture or an uncrowned piece moving separates the two states.
+    fn has_progressed_to(&self, next: &BoardState) -> bool {
+        let men = |state: &BoardState, player| {
+            let pieces = state.pieces_by_player(player);
+            pieces ^ (pieces & state.all_kings())
+        };
+        let piece_count = |state: &BoardState| state.all_pieces().used_cells().count();
+
+        piece_count(self) != piece_count(next)
+            || men(self, Player::Red) != men(next, Player::Red)
+            || men(self, Player::Black) != men(next, Player::Black)
+    }
 }
 
 /// A board value is used to track and moderate the progress of a checkers game.
 #[derive(Debug)]
 pub struct Board {
     history: VecDeque<BoardState>,
+    draw_rules: DrawRules,
 }
 
 impl Default for Board {
@@ -184,7 +244,19 @@ impl Board {
     pub(crate) fn new(initial_state: BoardState) -> Self {
         Board {
             history: VecDeque::from([initial_state]),
+            draw_rules: DrawRules::default(),
         }
+    }
+
+    /// Replaces the draw rules of this board. They are applied to the whole history.
+    pub fn with_draw_rules(mut self, draw_rules: DrawRules) -> Self {
+        self.draw_rules = draw_rules;
+        self
+    }
+
+    /// Returns the draw rules this board is played with.
+    pub fn draw_rules(&self) -> DrawRules {
+        self.draw_rules
     }
 
     /// Creates an empty [Board] instance.
@@ -212,29 +284,66 @@ impl Board {
     }
 
     /// Calculates the current status of the game based on if the boards current player
-    /// has any available moves to make.
+    /// has any available moves to make and on the board's [DrawRules]. Having no moves
+    /// loses the game, even if a draw rule is also met.
     pub fn status(&self) -> BoardStatus {
         let current_state = self.current_state();
         let mut player_moves = MoveIter::new(current_state, current_state.current_player);
-        match player_moves.next() {
-            Some(_) => BoardStatus::OnGoing,
-            None => BoardStatus::Complete {
+        if player_moves.next().is_none() {
+            return BoardStatus::Complete {
                 winner: current_state.next_player(),
-            },
+            };
         }
+
+        match self.draw_reason() {
+            Some(reason) => BoardStatus::Draw { reason },
+            None => BoardStatus::OnGoing,
+        }
+    }
+
+    fn draw_reason(&self) -> Option<DrawReason> {
+        if let Some(limit) = self.draw_rules.repetition_limit {
+            let current_state = self.current_state();
+            let occurrences = self
+                .history
+                .iter()
+                .filter(|state| *state == current_state)
+                .count();
+            if occurrences >= limit as usize {
+                return Some(DrawReason::Repetition);
+            }
+        }
+
+        if let Some(limit) = self.draw_rules.move_limit {
+            let newer_states = self.history.iter().rev();
+            let older_states = self.history.iter().rev().skip(1);
+            let turns_without_progress = older_states
+                .zip(newer_states)
+                .take_while(|(older, newer)| !older.has_progressed_to(newer))
+                .count();
+            // Each player gets `limit` turns.
+            if turns_without_progress >= (limit as usize).saturating_mul(2) {
+                return Some(DrawReason::MoveLimit);
+            }
+        }
+
+        None
     }
 
     /// Similar to [Board::status] but provides a simple yes or no answer to if the game
     /// is still in progress.
     pub fn is_game_concluded(&self) -> bool {
         match self.status() {
-            BoardStatus::Complete { .. } => true,
+            BoardStatus::Complete { .. } | BoardStatus::Draw { .. } => true,
             BoardStatus::OnGoing => false,
         }
     }
 
     /// Attempts to apply a turn to the game board, changing the state of the board if a valid
-    /// turn is provided.
+    /// turn is provided. The board is left untouched if any part of the turn is illegal.
+    ///
+    /// A turn is either a single non-capturing move, or a chain of captures made by one piece.
+    /// The chain must continue until that piece can no longer capture or has been crowned.
     pub fn push_turn<T>(&mut self, turn: T) -> Result<&BoardState, MoveError>
     where
         T: TryInto<Turn>,
@@ -247,11 +356,29 @@ impl Board {
             .try_into()
             .map_err(|_| MoveError::InvalidConstruction)?;
         let mut board_state = self.current_state().clone();
+        let mut previous_move: Option<&Move> = None;
+        let mut crowned = false;
         for m in turn.moves() {
-            let validator = MoveValidator::new(&board_state);
-            validator.validate(m.clone())?;
+            if let Some(previous) = previous_move {
+                let continues_jump = previous.capture().is_some()
+                    && m.capture().is_some()
+                    && m.source() == previous.destination();
+                if crowned || !continues_jump {
+                    return Err(MoveError::IllegalContinuation);
+                }
+            }
 
-            Board::apply_move(&mut board_state, m)
+            MoveValidator::new(&board_state).validate(m.clone())?;
+            crowned = Board::apply_move(&mut board_state, m);
+            previous_move = Some(m);
+        }
+
+        let last_move = previous_move.ok_or(MoveError::EmptyTurn)?;
+        if last_move.capture().is_some()
+            && !crowned
+            && MoveValidator::new(&board_state).can_capture(last_move.destination())
+        {
+            return Err(MoveError::IncompleteJump);
         }
 
         board_state.current_player = board_state.next_player();
@@ -259,12 +386,19 @@ impl Board {
         Ok(self.current_state())
     }
 
-    // Method used to mutate a board state value with move details
-    fn apply_move(board_state: &mut BoardState, m: &Move) {
+    // Method used to mutate a board state value with move details.
+    // Returns true if the move crowned the piece.
+    fn apply_move(board_state: &mut BoardState, m: &Move) -> bool {
         let move_mask = m.mask();
+        let was_king = board_state.is_king(m.source());
 
-        if board_state.is_king(m.source()) {
+        if was_king {
             board_state.kings ^= move_mask;
+        }
+        if let Some(capture) = m.capture() {
+            if board_state.is_king(capture) {
+                board_state.kings ^= capture;
+            }
         }
 
         match board_state.current_player {
@@ -282,9 +416,11 @@ impl Board {
             }
         }
 
-        if board_state.is_king_row(m.destination()) {
-            board_state.kings ^= m.destination()
+        let crowned = !was_king && board_state.is_king_row(m.destination());
+        if crowned {
+            board_state.kings ^= m.destination();
         }
+        crowned
     }
 
     /// Removes the last turn and returns the state of the board, or None if only the
@@ -322,12 +458,19 @@ struct Placement {
 pub struct BoardBuilder {
     current_player: Player,
     placements: Vec<Placement>,
+    draw_rules: DrawRules,
 }
 
 impl BoardBuilder {
     /// Sets the current player the board will be built with.
     pub fn current_player(&mut self, player: Player) -> &mut Self {
         self.current_player = player;
+        self
+    }
+
+    /// Sets the draw rules the board will be built with.
+    pub fn draw_rules(&mut self, draw_rules: DrawRules) -> &mut Self {
+        self.draw_rules = draw_rules;
         self
     }
 
@@ -384,7 +527,7 @@ impl BoardBuilder {
             black_pieces,
             kings,
         };
-        let board = Board::new(initial_state);
+        let board = Board::new(initial_state).with_draw_rules(self.draw_rules);
         Ok(board)
     }
 }
@@ -394,6 +537,7 @@ impl Default for BoardBuilder {
         BoardBuilder {
             current_player: Player::Black,
             placements: vec![],
+            draw_rules: DrawRules::default(),
         }
     }
 }
